@@ -14,7 +14,7 @@ def diagnose(*, live=False):
         'controller': (settings / 'Hardware/FLStudioMCP/device_FLStudioMCP.py').is_file(),
         'note_script': (settings / 'Piano roll scripts/MCP_Apply.pyscript').is_file()},
         'manual_checks': ['FL MIDI RX input enabled with FLStudioMCP controller; TX output same port number',
-                          'Run MCP_Apply once per session; confirm disposable target before note writes',
+                          'Confirm target before note writes. macOS: run MCP Apply once per session.',
                           'macOS: Accessibility permission for the process sending note hotkeys'],
         'live_tested': False}
     try:

@@ -1,10 +1,7 @@
 """Phase 2 MCP tool -- author notes into FL's piano roll.
 
-Uses the generate-script bridge (pyscript can't read/write files, so the
-daemon generates a .pyscript with the notes baked in, then force-focuses FL
-and fires the platform run-last-script shortcut). Requires the FL Piano roll
-open, and a one-time setup: run 'MCP_Apply' once from the piano-roll Scripting
-menu so that 'Run last script again' targets it.
+The bridge generates a script and runs it using the Windows Tools menu
+or the macOS run-last-script shortcut.
 """
 
 from __future__ import annotations
@@ -53,8 +50,9 @@ def register(mcp: FastMCP) -> None:
         Each note: {pitch (MIDI), time_bars, length_bars, velocity 0-1,
         porta (optional, slide into the note)}. Set
         quantize (grid in bars) to snap note starts to a grid before writing.
-        Setup: open the Piano roll and run 'MCP_Apply' once from its Scripting
-        menu (so Run last script again targets it). mode='replace' clears first.
+        Windows FL 2026: MCP opens the Piano roll and runs MCP Apply automatically.
+        Check confirmed and notes_after before retrying. On macOS or FL 2025,
+        run MCP Apply once per FL session. mode='replace' clears first.
         """
         arr = [n.model_dump() for n in notes]
         if quantize and quantize > 0:
@@ -76,8 +74,7 @@ def register(mcp: FastMCP) -> None:
     ) -> dict:
         """Quantize the notes ALREADY in the open Piano roll: reads the score,
         snaps note starts (and optionally lengths) to the grid, rewrites -- via
-        the pyscript bridge, no dialog. Needs the Piano roll open + MCP_Apply
-        armed once this session (same setup as note writing)."""
+        the same platform-specific script bridge as fl_write_piano_roll_notes."""
         preview = safety.preview_write(tool="quantize_pattern",
                                        params={"grid_bars": grid_bars, "snap_ends": snap_ends})
         if preview is not None:

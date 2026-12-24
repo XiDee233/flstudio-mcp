@@ -5,8 +5,7 @@ Kalyani, ...) and supplies the notes; these tools just SELECT the target channel
 and WRITE the notes through the existing (hardened) piano-roll bridge. raga/root
 are echoed for labelling only.
 
-Setup (same as the note bridge): Piano roll open + 'MCP_Apply' armed once per
-session. Writes into the SELECTED pattern + channel.
+Uses the platform note bridge. Writes into the SELECTED pattern + channel.
 """
 from __future__ import annotations
 
@@ -58,8 +57,8 @@ def register(mcp: FastMCP) -> None:
         via the piano-roll bridge. YOU (Claude) generate the swaras for the named
         raga/root -> MIDI notes (use the proper aarohana/avarohana; respect the
         raga's allowed swaras); this tool only selects the channel + writes. SHOW
-        the user the notes/swaras BEFORE calling. Needs the Piano roll open +
-        MCP_Apply armed once this session (see the note-bridge setup)."""
+        the user the notes/swaras BEFORE calling. Uses the same script setup
+        as fl_write_piano_roll_notes."""
         result = _write(notes, channel, mode)
         if result.get("dry_run"):
             result["planned"].update(raga=raga, root=root)

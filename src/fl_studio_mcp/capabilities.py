@@ -27,14 +27,13 @@ def describe_capabilities() -> dict:
     plat = _platform_name()
     transport = os.environ.get("FLSTUDIO_MCP_TRANSPORT", "auto").lower()
     virtual = _virtual_ports_enabled()
-    # Run-last-script shortcut per OS (matches pyscript_trigger).
-    hotkey = {"win32": "Ctrl+Alt+Y", "darwin": "Cmd+Opt+Y"}.get(plat, "Ctrl+Alt+Y")
+    hotkey = {"win32": None, "darwin": "Cmd+Opt+Y"}.get(plat, "Ctrl+Alt+Y")
 
     # Note-bridge (piano-roll write) automation differs by OS.
     if plat == "win32":
-        focus = "native window focus (Win32) + synthetic Ctrl+Alt+Y"
+        focus = "FL Studio 2026 Piano roll Tools menu with a per-request script receipt"
         focus_auto = True
-        focus_note = None
+        focus_note = "FL 2025 uses Ctrl+Alt+Y after running MCP Apply once per session."
     elif plat == "darwin":
         focus = "activate FL via AppleScript + Cmd+Opt+Y through System Events"
         focus_auto = True
@@ -61,9 +60,8 @@ def describe_capabilities() -> dict:
             "focus_method": focus,
             "focus_automated": focus_auto,
             "focus_note": focus_note,
-            "one_time_setup": ("run 'MCP_Apply' ONCE from the Piano roll Scripting "
-                               "menu per FL session to arm the hotkey (no FL API to "
-                               "automate this)"),
+            "one_time_setup": (None if plat == "win32" else
+                               "Run MCP Apply from Piano roll Scripting once per FL session."),
             "piano_roll_scripts_dir": find_piano_roll_scripts_dir(),
         },
         "automated": _automated(plat),
@@ -89,7 +87,9 @@ def _automated(plat: str) -> list[str]:
         "playlist tracks (list/mute/solo/rename/colour)",
         "MIDI export to a .mid file",
     ]
-    if plat in ('win32', 'darwin'):
+    if plat == 'win32':
+        base.append('piano-roll note writing (automatic Tools menu selection)')
+    elif plat == 'darwin':
         base.append('piano-roll note writing (after one-time arm)')
     return base
 
@@ -114,7 +114,8 @@ def _manual_steps(plat: str, virtual: bool) -> list[str]:
                          "Linux FL integration is experimental")
         steps.append("in FL: enable FLStudioMCP RX (input, Controller type=FLStudioMCP) "
                      "and FLStudioMCP TX (output) with the SAME port number")
-    steps.append("run 'MCP_Apply' once from the Piano roll Scripting menu each session")
+    if plat != "win32":
+        steps.append("run 'MCP_Apply' once from the Piano roll Scripting menu each session")
     if plat == "darwin":
         steps.append("grant Accessibility permission so note-write hotkeys reach FL")
     steps.append("load plugins / audio files by hand (FL API can't); then Claude configures them")

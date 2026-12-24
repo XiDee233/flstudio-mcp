@@ -49,7 +49,7 @@ uvx fl-studio-mcp connect
 
 ```bat
 :: first: in loopMIDI, create two ports named exactly "FLStudioMCP RX" and "FLStudioMCP TX"
-git clone https://github.com/rosasynthesiz/flstudio-mcp.git
+git clone https://github.com/XiDee233/flstudio-mcp.git
 cd flstudio-mcp
 scripts\install_windows.bat
 ```
@@ -109,7 +109,7 @@ These are properties of FL Studio's scripting API, stated plainly:
 
 - **Plugins, audio files, and rendering are UI-only.** FL's API cannot load a plugin, load an audio file, or render audio. The plugin and preset tools therefore *suggest* — you load the chosen plugin or preset, and Claude then configures it. Audio export is done manually (File > Export); Claude can analyze the rendered file afterward.
 - **Only some plugin parameters accept arbitrary values.** Levels and gains do; stepped parameters (filter types, orders, selectors) snap to their own grid steps, so an off-grid request cannot land; some parameters (Fruity Parametric EQ 2's band widths) ignore writes entirely. The parameter tools re-read and retry, then report `verified: false` with a `hint` and the value FL actually holds, instead of echoing the request as if it had landed.
-- **Note writing is armed once per session.** A generated pyscript writes notes into the piano roll; FL exposes no API to run a pyscript, so you run "MCP_Apply" once from the piano roll's scripting menu at the start of a session.
+- **Piano roll note writing.** This fork automatically selects MCP Apply in FL Studio 2026 on Windows. On macOS, run MCP Apply once per session.
 - **Micro-tonal and gamaka-heavy music is approximated.** Scales with intervals smaller than a semitone (e.g. Arabic maqam) are rounded to the nearest semitone, and traditions built on gamaka/ornamentation (e.g. Carnatic) get the *scale framework* — the correct swaras and intervals — not gamaka or micro-tonal rendering. That's a limit of 12-tone MIDI, not of the tools.
 
 ## Requirements
@@ -164,7 +164,7 @@ Windows cannot create MIDI ports from a program, so loopMIDI is still needed.
    - Keep loopMIDI running (it can start with Windows).
 2. **Install:**
    ```bat
-   git clone https://github.com/rosasynthesiz/flstudio-mcp
+   git clone https://github.com/XiDee233/flstudio-mcp
    cd flstudio-mcp
    scripts\install_windows.bat
    ```
@@ -194,8 +194,21 @@ working, with or without the daemon; the setting is no longer needed. Set
 `FLSTUDIO_MCP_TRANSPORT=daemon` to make a server use the daemon only and never
 open MIDI itself.
 
-**Note writing is armed once per session.** Open the piano roll and choose
-**Tools > Scripting > MCP > MCP Apply** once. On macOS the note bridge then
+**Windows note writing in this fork.** Use the local checkout and its
+`.venv\Scripts\fl-studio-mcp.exe`. The server opens the Piano roll and
+selects MCP Apply from its Tools menu on each write. The menu can briefly appear.
+The script reports `confirmed`, `notes_before`, and `notes_after` for that request.
+Check the active pattern and channel before writing. If a receipt times out,
+inspect the Piano roll before retrying an append.
+
+Tested on Windows with FL Studio 26.2.3 build 5893. The window lookup supports
+English and Simplified Chinese Piano roll titles. It requires one FL instance,
+the FL 2026 Tools menu layout, and script access to a temporary receipt in
+the user's Piano roll scripts folder. The menu-selection approach is based on
+[fLMCP's Windows implementation notes](https://github.com/geezoria/FLStudioMCP/blob/main/docs/ARCHITECTURE.md#piano-roll-path).
+
+**macOS and FL Studio 2025 note writing.** Open the piano roll and choose
+**Tools > Scripting > MCP > MCP Apply** once per session. On macOS the note bridge then
 sends `Cmd+Opt+Y`; grant Accessibility permission to the app that runs the MCP
 server (**System Settings > Privacy & Security > Accessibility**).
 
@@ -253,7 +266,7 @@ The plugin lives in the `claude-plugin/` folder. It adds the `flstudio` MCP serv
 | No `[FLStudioMCP] Ready` in FL's Script output | The controller isn't registered: set the `FLStudioMCP RX` input's **Controller type** to **FLStudioMCP** in MIDI Settings, confirm `device_FLStudioMCP.py` is in `Settings\Hardware\FLStudioMCP\`, then fully restart FL Studio. |
 | Claude can't reach FL / `fl_ping` fails | Run `fl-studio-mcp doctor` and do the step it prints. `fl_ping` returns the same `status` and `next`. Most common: FL Studio has no project loaded yet, or FL was opened before the server the first time (restart FL once). |
 | `fl_ping` says the heartbeat is stale (`Ready` is shown, but FL stops answering) | Usually happens after changing MIDI Settings while the script is running. Open View > Script output, select the FLStudioMCP tab and click **Reload script** (or restart FL Studio). Also check that the Output port number is on `FLStudioMCP TX`, not `FLStudioMCP RX`. |
-| Note-writing does nothing | Run `MCP_Apply` once from the piano roll's scripting menu this session — it arms the note bridge. |
+| Note-writing does nothing | Windows: check for open menus, duplicate script names or multiple FL instances. Check the target before retrying. macOS: run `MCP_Apply` once from the piano roll's scripting menu this session. |
 | macOS note-trigger fails | Grant Accessibility permission to the app running the MCP server or daemon, then click the FL Piano roll and try `Cmd+Opt+Y`. |
 | Audio tools error or are unavailable | Re-run the installer and answer Y to "Install audio to MIDI?" (or install the extras manually, see Setup step 2). |
 | The installer stops because the MCP server is running | Claude Desktop or Claude Code is running `fl-studio-mcp.exe` from the `.venv`, which locks its files. Quit Claude Desktop or Claude Code, then re-run. |
@@ -418,7 +431,7 @@ All plugin tools also reach channel-rack instruments: pass `slot=-1` and the cha
 
 ## Architecture
 
-A thin controller script runs inside FL Studio and returns only cheap, raw data; all judgement — diagnosis, calibration, planning — happens server-side. The two talk over MIDI SysEx, the only channel FL's script sandbox allows. The first MCP server to start owns the MIDI ports and shares them on a local socket, so several clients can use one FL Studio at once. Note authoring uses a generated pyscript bridge: the server re-triggers the armed `MCP_Apply` script with the platform run-last-script shortcut after a brief window focus. Every project-modifying tool routes through a snapshot → write → readback → rollback safety layer backed by a change log that is tied to the open project.
+A thin controller script runs inside FL Studio and returns raw data over MIDI SysEx. The first MCP server to start owns the MIDI ports and shares them on a local socket, so several clients can use one FL Studio at once. For piano-roll edits the server generates `MCP_Apply.pyscript`. Windows FL Studio 2026 uses the Tools menu and an execution receipt. FL Studio 2025 and macOS use the run-last-script shortcut.
 
 Design notes and findings are in [`docs/`](https://github.com/rosasynthesiz/flstudio-mcp/tree/main/docs).
 

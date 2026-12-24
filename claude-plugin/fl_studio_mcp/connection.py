@@ -423,7 +423,11 @@ class FLBridge:
                 ensured = self.call(protocol.CMD_ENSURE_PIANO_ROLL, {}, timeout=5.0)
             except Exception as e:
                 ensured = {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
-        res = _apply(notes, mode, trigger=trigger, quantize=quantize, snap_ends=snap_ends)
+            if sys.platform == "win32" and not (ensured and ensured.get("ok")):
+                raise FLBridgeError(f"Could not open the target Piano roll: {ensured}")
+        version = (self._heartbeat_payload or {}).get("fl_version", "")
+        res = _apply(notes, mode, trigger=trigger, quantize=quantize,
+                     snap_ends=snap_ends, fl_version=version)
         if isinstance(res, dict) and ensured is not None:
             res["piano_roll_ensured"] = ensured
         return res
@@ -580,17 +584,18 @@ class TCPBridge:
         raise FLBridgeError(msg)
 
     def apply_notes(self, notes, mode="replace", trigger=True, quantize=None, snap_ends=False):
-        """Author piano-roll notes via the daemon (write generated .pyscript +
-        fire the platform run-last-script shortcut). ``quantize`` (grid in
-        bars) instead snaps existing notes."""
+        """Run the same piano-roll script bridge in the MIDI owner's process."""
         try:
-            return self._rpc(
+            result = self._rpc(
                 {"op": "apply_notes", "notes": notes, "mode": mode, "trigger": trigger,
                  "quantize": quantize, "snap_ends": snap_ends},
                 timeout=30.0,
             )
         except OSError as e:
             raise self._daemon_unreachable(e) from e
+        if result.get("ok") is False:
+            raise FLBridgeError(result.get("error", "Piano roll edit failed"))
+        return result
 
     def open(self) -> None:  # pragma: no cover - parity with FLBridge
         return None

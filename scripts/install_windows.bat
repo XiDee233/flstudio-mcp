@@ -180,8 +180,8 @@ echo      Claude Code, Claude Desktop, Cursor and Codex:
 echo        "!SERVER_CMD!" connect
 echo      No daemon is needed. Only the Microsoft Store build of Claude Desktop
 echo      cannot receive MIDI itself: for that one, start scripts\start_daemon.bat first.
-echo   5. Each session: in the Piano roll menu choose Tools ^> Scripting ^> MCP ^> MCP Apply
-echo        once (this arms note-writing). Then ask Claude to call fl_ping.
+echo   5. Ask your client to call fl_ping. On FL Studio 2026 the server
+echo      selects MCP Apply from the Piano roll Tools menu automatically.
 echo.
 echo  Added optional features? Restart Claude (or run /mcp in Claude Code) so it
 echo  picks them up.

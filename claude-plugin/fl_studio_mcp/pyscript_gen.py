@@ -1,12 +1,8 @@
 """Generate a piano-roll .pyscript with notes baked in.
 
-File I/O is blocked inside FL's pyscript sandbox (BOTH read and write on FL
-25.2.5 -- confirmed by probe). So we can't hand note data to a generic script
-via a job file. Instead the daemon (a normal process, which CAN write files)
-GENERATES the .pyscript itself with the notes embedded as a Python literal,
-writes it to FL's "Piano roll scripts" folder, and triggers it. FL re-reads
-the file on each trigger (confirmed), so overwrite + re-trigger applies fresh
-notes. The script only ever calls addNote -- no file I/O inside FL.
+Notes are embedded directly in the script. The Windows FL 2026 bridge adds a
+one-use entry point that acknowledges execution in a local receipt file.
+Other platforms use the standalone entry point, which needs no file access.
 
 Notes are specified in musical units (bars); the GENERATED script converts to
 ticks at runtime using the live score.PPQ, so it's PPQ-agnostic.
@@ -65,11 +61,11 @@ def _go():
     _run()
 
 
-_go()
+{entry_point}
 '''
 
 
-def render_apply_script(notes, mode="replace"):
+def render_apply_script(notes, mode="replace", *, entry_point="_go()"):
     """Return the .pyscript source text for the given notes.
 
     notes: iterable of dicts {pitch, time_bars, length_bars, velocity[, porta]}.
@@ -89,7 +85,7 @@ def render_apply_script(notes, mode="replace"):
         if n.get("porta"):
             t += (True,)
         tuples.append(t)
-    return _TEMPLATE.format(mode=mode, notes=tuples)
+    return _TEMPLATE.format(mode=mode, notes=tuples, entry_point=entry_point)
 
 
 def write_apply_script(notes, mode="replace", scripts_dir=None):
@@ -175,12 +171,13 @@ def _go():
     _run()
 
 
-_go()
+{entry_point}
 '''
 
 
-def render_quantize_script(grid_bars, snap_ends=False):
-    return _QUANTIZE_TEMPLATE.format(grid=float(grid_bars), ends=bool(snap_ends))
+def render_quantize_script(grid_bars, snap_ends=False, *, entry_point="_go()"):
+    return _QUANTIZE_TEMPLATE.format(grid=float(grid_bars), ends=bool(snap_ends),
+                                     entry_point=entry_point)
 
 
 def write_quantize_script(grid_bars, snap_ends=False, scripts_dir=None):

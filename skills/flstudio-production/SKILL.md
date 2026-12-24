@@ -17,9 +17,9 @@ in `references/`.
 2. Read `references/limits.md` (and the README's Limitations section) so you
    don't promise things the FL API can't deliver (no plugin loading, no audio
    loading, no rendering, no note readback).
-3. If the user is going to write Piano Roll notes, FL Studio must be the
-   focused window, and the user must run `MCP Apply` once from the Piano roll's
-   Scripting menu this session. Warn them once at the start.
+3. On Windows with FL Studio 2026, this fork selects `MCP Apply` automatically.
+   On macOS and FL Studio 2025, run it once per FL session from the Piano roll's
+   Scripting menu before writing notes.
 
 ## Tool selection
 
@@ -31,7 +31,7 @@ in `references/`.
 | Mixer levels | `fl_set_mixer_volume`, `fl_set_mixer_pan` |
 | Melody in a raga | `fl_write_raga_melody`, which writes through the Piano Roll bridge |
 | Chords / progression | `fl_write_raga_chords`, `fl_write_piano_roll_notes` |
-| Quantise notes already recorded | `fl_quantize_pattern` (needs the armed bridge) |
+| Quantise notes already recorded | `fl_quantize_pattern` |
 | Read a plugin's knobs | `fl_plugin_list`, `fl_plugin_get_params` (names + normalised 0..1 values) |
 | Change one knob | `fl_plugin_set_param` — answers `verified` / `attempts`; a `hint` means FL refused the value |
 | Change several knobs of one plugin | `fl_plugin_set_params` — one paced burst, ONE undo step; prefer it over repeating the single tool |
@@ -86,8 +86,9 @@ returns `ok: false` with a hint toward System Settings → Privacy & Security
 
 ## Piano roll note bridge — the five rules
 
-Note writes are blind (the API cannot read notes back). The server generates
-`MCP_Apply.pyscript`, overwrites it, and presses FL's "Run last script again".
+The server generates `MCP_Apply.pyscript`. On Windows with FL Studio 2026,
+check `confirmed`, `notes_before` and `notes_after` in the response. A timeout
+requires checking the Piano roll before retrying an append.
 `references/note-bridge.md` has the mechanics and a 60-second verification.
 
 1. **`time_bars` = FL bars, and the template's `score.PPQ * 4` is correct.**

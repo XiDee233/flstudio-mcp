@@ -1,32 +1,27 @@
-"""Piano-roll note authoring -- the generate-script bridge.
-
-FL's pyscript sandbox blocks file I/O (read AND write), so we can't pass note
-data via a job file. Instead we GENERATE a .pyscript with the notes baked in
-(pyscript_gen), write it into FL's Piano roll scripts folder, then force-focus
-FL and fire the platform "Run last script again" shortcut
-(Ctrl+Alt+Y on Windows, Cmd+Opt+Y on macOS). FL re-reads the file on that
-hotkey, so the fresh notes apply with no manual click.
-
-This runs in a process that can write files + send keystrokes (the daemon, or
-a normally-launched MCP server). Under the Store/MSIX Claude Desktop the MCP
-server can't, so it delegates here via the daemon's "apply_notes" op.
-
-One-time setup the user must do: run MCP_Apply once from the piano-roll
-Scripting menu so it becomes FL's "last script".
-"""
+"""Generate the FL piano-roll script and trigger it through the platform bridge."""
 
 from __future__ import annotations
+
+import re
+import sys
 
 from .pyscript_gen import write_apply_script, write_quantize_script
 
 
-def apply_notes(notes, mode="replace", trigger=True, quantize=None, snap_ends=False):
+def apply_notes(notes, mode="replace", trigger=True, quantize=None, snap_ends=False,
+                *, fl_version=""):
     """Write a pyscript into MCP_Apply.pyscript and (optionally) trigger FL.
 
     Normally writes the given notes. If ``quantize`` (grid in bars) is set, writes
     a script that instead reads the score and snaps existing notes to that grid.
     Returns {ok, ..., script, triggered, focused, hint?}.
     """
+    # FL 2025 blocks script file I/O, so retain its existing shortcut path.
+    legacy_fl = re.search(r"\bv?(?:25|2025)\b", str(fl_version), re.IGNORECASE)
+    if trigger and sys.platform == "win32" and not legacy_fl:
+        from .windows_piano_roll import apply_and_verify
+        return apply_and_verify(notes, mode, quantize, snap_ends)
+
     if quantize is not None:
         path = write_quantize_script(float(quantize), snap_ends)
         result = {"ok": True, "action": "quantize", "grid_bars": float(quantize),

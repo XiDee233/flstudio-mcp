@@ -114,24 +114,12 @@ def _handle_request(req: dict) -> dict:
                     "error": "%s: %s" % (type(e).__name__, e)}
 
     if op == "apply_notes":
-        # Daemon-side note authoring: generate the .pyscript with notes baked
-        # in, write it, force-focus FL, and fire the platform run-last-script
-        # shortcut. Runs here (normal process) so it works even when the MCP
-        # server is MSIX-sandboxed.
+        # Use the same target checks and script dispatch as a direct client.
         try:
-            trigger = req.get("trigger", True)
-            ensured = None
-            if trigger:                       # auto-open the piano roll first
-                try:
-                    ensured = _get_bridge().call(protocol.CMD_ENSURE_PIANO_ROLL, {}, timeout=5.0)
-                except Exception as e:
-                    ensured = {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
-            from .pianoroll import apply_notes
-            res = apply_notes(req.get("notes") or [], req.get("mode", "replace"), trigger=trigger,
-                              quantize=req.get("quantize"), snap_ends=req.get("snap_ends", False))
-            if isinstance(res, dict):
-                res["piano_roll_ensured"] = ensured
-            return res
+            return _get_bridge().apply_notes(
+                req.get("notes") or [], req.get("mode", "replace"),
+                trigger=req.get("trigger", True), quantize=req.get("quantize"),
+                snap_ends=req.get("snap_ends", False))
         except Exception as e:
             return {"ok": False, "exc": "Error",
                     "error": "%s: %s" % (type(e).__name__, e)}

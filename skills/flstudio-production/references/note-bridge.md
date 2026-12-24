@@ -1,9 +1,9 @@
 # Piano roll note bridge — how writes really work
 
-The MCP server cannot read notes back. Every note write is blind: the server
-generates `MCP_Apply.pyscript` in FL's `Settings/Piano roll scripts/` folder,
-overwrites it, and then presses FL's "Run last script again" hotkey. FL re-reads
-the file on every trigger. Knowing this explains almost every weird symptom.
+The server generates `MCP_Apply.pyscript` in FL's `Settings/Piano roll scripts/`
+folder. On Windows with FL Studio 2026, this fork runs it via the Tools menu.
+The receipt confirms execution and reports the note counts before and after
+the edit. Inspect the target before retrying any unconfirmed append.
 
 Paths (macOS):
 
@@ -13,9 +13,8 @@ Paths (macOS):
 
 ## Hard rules
 
-1. **Arm once per FL session.** Open the Piano roll → Scripting menu →
-   `MCP Apply` once manually (this makes "Run last script again" target it).
-   The server cannot do it.
+1. **On macOS and FL Studio 2025**, run Piano roll → Scripting menu →
+   `MCP Apply` once per FL session to set the run-last-script shortcut.
 2. **The write lands in the channel the Piano roll is OPEN on**, whatever
    `channel=` you pass. See "Channel targeting".
 3. **Never `mode="replace"` on an unconfirmed target.** Replace clears that
