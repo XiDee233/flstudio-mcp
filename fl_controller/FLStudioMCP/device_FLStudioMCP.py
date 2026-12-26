@@ -112,6 +112,9 @@ def _project_token():
 # `device.midiOutSysex` is what we want; some old builds expose
 # `midiOutSysEx` (capital E). Resolve at OnInit.
 _send_sysex_fn = None
+_inbox = []
+_INBOX_MAX = 128
+_INBOX_BATCH = 32
 
 
 # ---------------------------------------------------------------------------
@@ -149,23 +152,60 @@ def OnDeInit():
 
 
 def OnIdle():
-    """Called by FL frequently. Used here ONLY for heartbeat emission."""
+    """Called by FL on the main thread. Sends heartbeats and drains queued requests."""
     global _last_heartbeat
     now = time.time()
     if now - _last_heartbeat >= HEARTBEAT_INTERVAL:
         _emit_heartbeat()
         _last_heartbeat = now
+    _drain_inbox()
+
+
+def _execute_request(request_id, command, params):
+    """Run one command on FL's main thread (called only from _drain_inbox)."""
+    try:
+        result = _dispatch(command, params)
+        payload = {"v": PROTOCOL_VERSION, "ok": True, "data": _sanitize_for_json(result)}
+    except _ClientError as e:
+        payload = {"v": PROTOCOL_VERSION, "ok": False, "error": str(e), "code": e.code}
+    except Exception as e:
+        payload = {
+            "v": PROTOCOL_VERSION,
+            "ok": False,
+            "error": "%s: %s" % (type(e).__name__, e),
+            "code": "internal_error",
+        }
+
+    if command in {"pattern_select", "pattern_rename", "pattern_get_length"}:
+        if not _fits(payload):
+            payload = {"v": PROTOCOL_VERSION, "ok": False,
+                       "error": "Pattern response too large; inspect state before retrying",
+                       "code": "response_too_large"}
+    _send_message(DIR_RESPONSE, request_id, payload)
+
+
+def _drain_inbox():
+    """Main-thread FIFO drain with a per-tick time budget to keep FL responsive."""
+    deadline = time.time() + 0.025
+    count = 0
+    while _inbox and count < _INBOX_BATCH:
+        request_id, command, params = _inbox.pop(0)
+        _execute_request(request_id, command, params)
+        count += 1
+        if time.time() >= deadline:
+            break
 
 
 def _handle_request_sysex(event, source):
-    """Decode + dispatch an incoming SysEx request from the MCP server.
+    """Decode an incoming SysEx request and enqueue it for main-thread execution.
+
+    Never call _dispatch on the MIDI/SysEx receive thread: mutating FL state or
+    touching UI from that thread races with FL's paint loop and can stall the
+    script callback permanently. OnIdle (FL's main thread) drains _inbox.
 
     Returns True if the SysEx carried our magic bytes and was a request (so
     the caller can mark event.handled). Non-SysEx MIDI and SysEx without our
     magic are ignored so we coexist with other devices on the same input port.
-
-    FL builds differ in which callback delivers incoming SysEx: some use
-    OnMidiMsg, FL 21+/scripting-v40 uses OnSysEx. Both delegate here.
     """
     sysex = getattr(event, "sysex", None)
     if sysex is None:
@@ -181,38 +221,26 @@ def _handle_request_sysex(event, source):
 
     decoded = _decode_message(raw)
     if decoded is None:
-        # Not ours -- let FL keep processing as it would normally.
         return False
 
     direction, request_id, request = decoded
     if direction != DIR_REQUEST:
-        # Not for us (could be a stray response heard back on the input).
         return False
 
     command = request.get("cmd", "")
     params = request.get("params") or {}
 
-    try:
-        result = _dispatch(command, params)
-        payload = {"v": PROTOCOL_VERSION, "ok": True, "data": _sanitize_for_json(result)}
-    except _ClientError as e:
-        payload = {"v": PROTOCOL_VERSION, "ok": False, "error": str(e), "code": e.code}
-    except Exception as e:
+    if len(_inbox) >= _INBOX_MAX:
         payload = {
             "v": PROTOCOL_VERSION,
             "ok": False,
-            "error": "%s: %s" % (type(e).__name__, e),
-            "code": "internal_error",
+            "error": "Request queue full; retry after FL catches up",
+            "code": "queue_full",
         }
+        _send_message(DIR_RESPONSE, request_id, payload)
+        return True
 
-    # Budget the complete ASCII-escaped envelope, including exception text.
-    # Never truncate a full pattern name used by the server's undo snapshot.
-    if command in {"pattern_select", "pattern_rename", "pattern_get_length"}:
-        if not _fits(payload):
-            payload = {"v": PROTOCOL_VERSION, "ok": False,
-                       "error": "Pattern response too large; inspect state before retrying",
-                       "code": "response_too_large"}
-    _send_message(DIR_RESPONSE, request_id, payload)
+    _inbox.append((request_id, command, params))
     return True
 
 
@@ -1442,6 +1470,57 @@ def _h_ensure_piano_roll(p):
     return out
 
 
+def _mixer_selected_tracks():
+    try:
+        n = mixer.trackCount()
+        return [i for i in range(n) if mixer.isTrackSelected(i)]
+    except Exception:
+        return []
+
+
+def _h_ui_picker(p):
+    """Open/close FL's native picker and query/choose mixer or generator targets.
+
+    Runs on FL's main thread (OnIdle queue). kind=0 -> Plugin Picker (generator/effect tabs).
+    """
+    op = p.get("op", "open")
+    kind = int(p.get("kind", 0))
+    out = {"ok": True, "op": op, "kind": kind}
+    try:
+        if op == "close":
+            if hasattr(ui, "closeActivePopupMenu"):
+                ui.closeActivePopupMenu()
+            out["in_popup_after"] = bool(ui.isInPopupMenu()) if hasattr(ui, "isInPopupMenu") else None
+            return out
+        if op == "selected_track":
+            out["selected"] = _mixer_selected_tracks()
+            out["track_number"] = mixer.trackNumber() if hasattr(mixer, "trackNumber") else None
+            return out
+        if op == "channel_plugin":
+            ch = int(p["channel"])
+            out["channel"] = ch
+            out["plugin_name"] = plugins.getPluginName(ch, -1) if plugins.isValid(ch, -1) else None
+            return out
+        # op == "open"
+        wid_mixer = getattr(midi, "widMixer", 0)
+        if p.get("track") is not None:
+            tr = int(p["track"])
+            if hasattr(mixer, "setActiveTrack"):
+                mixer.setActiveTrack(tr)
+            else:
+                mixer.setTrackNumber(tr)
+            ui.setFocused(wid_mixer)
+            out["track_number_after"] = mixer.trackNumber() if hasattr(mixer, "trackNumber") else None
+            out["selected_after"] = _mixer_selected_tracks()
+        if not hasattr(ui, "showPicker"):
+            return {"ok": False, "error": "ui.showPicker unavailable in this FL build"}
+        ret = ui.showPicker(kind)
+        out["ret"] = str(ret)
+        return out
+    except Exception as e:
+        return {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+
+
 def _h_channel_select(p):
     """Make one channel the active selection. The Piano roll follows the
     selected channel, so this retargets the note bridge to write into it."""
@@ -1642,6 +1721,7 @@ _HANDLERS = {
     "arrange_add_marker": _h_arrange_add_marker,
     "channel_select": _h_channel_select,
     "ensure_piano_roll": _h_ensure_piano_roll,
+    "ui_picker": _h_ui_picker,
     "pattern_list": _h_pattern_list,
     "channel_get_grid": _h_channel_get_grid,
     "channel_set_grid": _h_channel_set_grid,

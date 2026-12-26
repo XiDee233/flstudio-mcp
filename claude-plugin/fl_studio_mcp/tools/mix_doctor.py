@@ -218,6 +218,10 @@ def register(mcp: FastMCP) -> None:
         try:
             from .audio import analyze_bands
             ref = analyze_bands(reference_audio_path)
+        except Exception as exc:
+            from ..utils.audio_runtime import audio_error
+            return audio_error(exc, "reference")
+        try:
             wmax = md.get_watcher().last_max()
             snap = md.gather_snapshot(get_bridge(), peaks_override=wmax or None)
         except Exception as e:

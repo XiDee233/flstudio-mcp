@@ -65,12 +65,16 @@ def describe_capabilities() -> dict:
             "piano_roll_scripts_dir": find_piano_roll_scripts_dir(),
         },
         "automated": _automated(plat),
+        "offline": {"audio_check": "fl_audio_doctor", "stems": "fl_prepare_stems",
+                    "project": "fl_inspect_project_file",
+                    "midi": ["fl_read_midi", "fl_edit_midi", "fl_export_midi"],
+                    "limits": "File operations only. Import prepared files manually."},
         "manual_steps": _manual_steps(plat, virtual),
         "fl_api_limits": [
             "cannot load new plugin/VST instances",
             "patterns: the next empty one can be named and selected, and one can "
             "be cloned; patterns cannot be deleted",
-            "cannot load audio files or render audio",
+            "cannot place audio clips in the live Playlist or render a live project",
             "preset recall is walled off for some VSTs (e.g. Serum)",
         ],
     }

@@ -2,7 +2,7 @@
 
 **The MCP server for FL Studio (Fruity Loops): AI mixing, mix diagnosis, plugin control, piano roll and drum patterns, in plain language.**
 
-**Website:** [rosasynthesiz.com/products/fl-studio-mcp](https://rosasynthesiz.com/products/fl-studio-mcp): what it does, all 96 tools and setup.
+**Website:** [rosasynthesiz.com/products/fl-studio-mcp](https://rosasynthesiz.com/products/fl-studio-mcp) covers the upstream setup.
 
 [![PyPI](https://img.shields.io/pypi/v/fl-studio-mcp)](https://pypi.org/project/fl-studio-mcp/)
 ![status](https://img.shields.io/badge/status-beta-yellow)
@@ -19,9 +19,9 @@
 
 `flstudio-mcp` is a Model Context Protocol (MCP) server that connects FL Studio to AI assistants: Claude Code, Claude Desktop, Cursor, Codex, or any other MCP client. Ask for a mix diagnosis, a vocal chain, a chord progression in a particular scale, or a full arrangement, and the assistant carries it out inside your open FL Studio project through FL's scripting API and a set of calibrated, safety-checked tools.
 
-- **96 tools** for the mixer, plugins, piano roll, step sequencer, patterns, playlist, routing and transport
+- **103 tools** for the mixer, plugins, piano roll, step sequencer, patterns, playlist, routing and transport
 - **One-command setup on macOS**, with no MIDI configuration
-- **Every change can be undone**, and an undo never touches a different project
+- **Offline editing** saves new files. Supported live mixer changes have project-bound undo.
 - **Windows and macOS**, FL Studio 2025 and 2026
 
 It is genre- and producer-agnostic: nothing about it assumes a particular style of music.
@@ -97,7 +97,7 @@ release: `uvx --from git+https://github.com/rosasynthesiz/flstudio-mcp fl-studio
 - **Chords-to-MIDI** transcription of polyphonic audio (keys, piano, guitar) with Spotify's Basic Pitch, as notes for the piano roll or a `.mid` file.
 - **Drums to MIDI**: a drum loop or stem to kick, snare, clap, closed and open hi-hat, aligned to the beat, as a `.mid` or straight into the step sequencer of the channels you choose (one undo step).
 
-The server exposes 96 tools, plus 6 live resources (project, mixer, transport, channels, patterns, status) that Claude can read directly.
+The server exposes 103 tools, plus 6 live resources (project, mixer, transport, channels, patterns, status) that Claude can read directly.
 
 ## What sets it apart
 
@@ -246,7 +246,7 @@ Or in one line from your terminal:
 claude plugin install rosa-fl-studio --marketplace rosasynthesiz/flstudio-mcp
 ```
 
-The plugin lives in the `claude-plugin/` folder. It adds the `flstudio` MCP server with all 96 tools and a skill that teaches Claude how to use them.
+The plugin lives in the `claude-plugin/` folder. It adds the `flstudio` MCP server with all 103 tools and a skill that teaches Claude how to use them.
 
 - **What runs:** Claude Code starts `uv run` on `claude-plugin/server.py`, a bundled copy of this server, with the dependency versions pinned in `claude-plugin/uv.lock`. `uv` downloads those pinned packages from PyPI the first time it runs, as prebuilt wheels only.
 - **What it needs:** [uv](https://docs.astral.sh/uv/) installed, Python 3.11 or 3.12 already installed (the plugin does not download Python), and FL Studio 2025 or newer. Do the one-time setup described in [Setup](#setup) first (macOS: `fl-studio-mcp setup`; Windows: loopMIDI ports and the MIDI Settings step). Without it, `fl_ping` tells Claude which step is missing.
@@ -284,7 +284,7 @@ Plain-language prompts:
 
 ## Tools
 
-96 tools, grouped by area.
+103 tools, grouped by area.
 
 ### Transport
 
@@ -298,6 +298,13 @@ Plain-language prompts:
 - `fl_get_play_state` — Report whether FL is playing or recording.
 - `fl_get_song_position` — Read the playhead position in beats.
 - `fl_set_song_position` — Move the playhead to a beat position.
+
+Playback, recording and seek writes send one command and check two observations. See [transport receipts and dialog safety](docs/dialog-transport.zh-CN.md).
+
+### Windows FL Studio dialogs
+
+- `fl_get_dialog_state` — Read visible FL dialog metadata. Optional in-memory preview for one owned active TMsgForm.
+- `fl_respond_to_save_dialog` — Save or cancel a strictly recognized standard Win32 save confirmation. TMsgForm is always read-only.
 
 ### Project, mixer & channel state
 
@@ -390,9 +397,13 @@ All plugin tools also reach channel-rack instruments: pass `slot=-1` and the cha
 - `fl_arrange_select_channel` — Select a channel-rack channel.
 - `fl_arrange_clone_pattern` — Clone a pattern with its notes and rename the clone.
 - `fl_arrange_add_marker` — Add a named timeline marker at a bar.
-- `fl_export_midi` — Write a multi-track .mid file from an arrangement.
+- `fl_read_midi` — Inspect an existing MIDI file, including tempo, meter, channels and paged notes.
+- `fl_edit_midi` — Shift tracks, adjust velocity, rename and remap channels into a new file.
+- `fl_export_midi` — Export named, offset tracks and verify the new file.
 
 ### Playlist & arrangement
+
+- `fl_inspect_project_file` — [Inspect a saved FLP or ZIP](docs/project-inspection.zh-CN.md) without opening FL.
 
 - `fl_playlist_tracks` — List playlist tracks with name, mute and solo state (paged).
 - `fl_playlist_mute_track` — Mute or unmute a playlist track.
@@ -424,6 +435,10 @@ All plugin tools also reach channel-rack instruments: pass `slot=-1` and the cha
 
 ### Audio analysis
 
+See the [offline editing guide in Chinese](docs/offline-editing.zh-CN.md) for low-register analysis, verification and reconnect details.
+
+- `fl_audio_doctor` — Inspect this interpreter, decoder support and the ONNX model without opening FL.
+- `fl_prepare_stems` — Copy or sample-align existing stems in a new folder and verify each output.
 - `fl_analyze_audio` — Estimate tempo and key of an audio file.
 - `fl_extract_melody` — Transcribe a single-line melody from audio to notes.
 - `fl_extract_chords` — Transcribe chords from audio to notes.

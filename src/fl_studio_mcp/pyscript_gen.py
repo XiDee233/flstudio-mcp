@@ -51,13 +51,16 @@ def _run():
 
 def _go():
     undo = getattr(flp.score, "undoSection", None)
+    started = False
     if callable(undo):
         try:
             with undo():
+                started = True
                 _run()
             return
         except Exception:
-            pass
+            if started:
+                raise  # Never replay a partially applied edit.
     _run()
 
 
@@ -143,31 +146,40 @@ def _run():
     notes = []
     for i in range(score.noteCount):
         n = score.getNote(i)
-        notes.append((n.number, n.time, n.length, n.velocity))
+        # Preserve per-note expression while rebuilding the score.
+        props = ("pan", "release", "color", "finePitch", "modX", "modY", "slide",
+                 "porta", "muted", "selected", "group", "repeats")
+        m = flp.Note()
+        m.number = n.number
+        m.velocity = n.velocity
+        m.time = int(round(n.time / step) * step)
+        m.length = max(step, int(round(n.length / step) * step)) if SNAP_ENDS else n.length
+        for key in props:
+            if hasattr(n, key) and hasattr(m, key):
+                setattr(m, key, getattr(n, key))
+        notes.append(m)
     if not notes:
         return
     try:
         score.clearNotes(True)
     except TypeError:
         score.clearNotes()
-    for num, t, ln, vel in notes:
-        m = flp.Note()
-        m.number = num
-        m.time = int(round(t / step) * step)
-        m.length = max(step, int(round(ln / step) * step)) if SNAP_ENDS else ln
-        m.velocity = vel
+    for m in notes:
         score.addNote(m)
 
 
 def _go():
     undo = getattr(flp.score, "undoSection", None)
+    started = False
     if callable(undo):
         try:
             with undo():
+                started = True
                 _run()
             return
         except Exception:
-            pass
+            if started:
+                raise  # Never replay a partially applied edit.
     _run()
 
 

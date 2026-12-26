@@ -9,7 +9,7 @@ final save in write_midi().
 """
 from __future__ import annotations
 
-import os
+from .midi_io import save_midi
 
 
 def _vel(v):
@@ -24,7 +24,7 @@ def build_midi(tracks, bpm, ppq=480, beats_per_bar=4):
     (note-offs before note-ons at a tie) then emitted as deltas."""
     import mido
     ticks_per_bar = int(ppq * beats_per_bar)
-    mf = mido.MidiFile(type=1, ticks_per_beat=ppq)
+    mf = mido.MidiFile(type=1, ticks_per_beat=ppq, charset="utf8")
 
     cond = mido.MidiTrack()
     mf.tracks.append(cond)
@@ -37,7 +37,7 @@ def build_midi(tracks, bpm, ppq=480, beats_per_bar=4):
     for t in tracks:
         tr = mido.MidiTrack()
         mf.tracks.append(tr)
-        tr.append(mido.MetaMessage("track_name", name=str(t.get("name") or "Track")[:40], time=0))
+        tr.append(mido.MetaMessage("track_name", name=str(t.get("name") or "Track"), time=0))
         ch = int(t.get("channel", 0)) & 0x0F
         events = []                                   # (abs_tick, order, msg)
         for n in t.get("notes", []):
@@ -61,8 +61,5 @@ def write_midi(tracks, bpm, path, ppq=480, beats_per_bar=4):
     """Build + save the .mid to ``path`` (creating parent dirs). Returns the
     mido.MidiFile (for readback/inspection)."""
     mf = build_midi(tracks, bpm, ppq=ppq, beats_per_bar=beats_per_bar)
-    parent = os.path.dirname(path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    mf.save(path)
+    save_midi(mf, path, sum(len(t["notes"]) for t in tracks))
     return mf

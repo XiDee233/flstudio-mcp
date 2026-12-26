@@ -40,6 +40,11 @@ from .protocol import (
 
 logger = logging.getLogger(__name__)
 
+TRANSPORT_WRITES = frozenset({
+    protocol.CMD_PLAY, protocol.CMD_STOP, protocol.CMD_TOGGLE_PLAY,
+    protocol.CMD_RECORD, protocol.CMD_SET_SONG_POS,
+})
+
 
 class FLBridgeError(RuntimeError):
     """Base class for bridge transport errors.
@@ -341,6 +346,13 @@ class FLBridge:
     ) -> Any:
         self.check_alive()
         self._confirm_request_path()
+        if sys.platform == "win32" and command in (
+                protocol.CMD_CHANNEL_SELECT, protocol.CMD_ENSURE_PIANO_ROLL):
+            from .windows_piano_roll import check_editor
+            try:
+                check_editor()
+            except Exception as exc:
+                raise FLBridgeError(f"Piano roll command blocked before dispatch: {exc}") from exc
         return self._send(command, params, timeout or self.default_timeout)
 
     def _confirm_request_path(self) -> None:
@@ -559,12 +571,19 @@ class TCPBridge:
         timeout: float | None = None,
     ) -> Any:
         t = timeout or self.default_timeout
+        short_read = t <= 0.35 and command in (
+            protocol.CMD_GET_PROJECT_STATE, protocol.CMD_GET_PLAY_STATE, protocol.CMD_GET_SONG_POS,
+        )
         try:
             resp = self._rpc(
                 {"op": "call", "cmd": command, "params": params, "timeout": t},
-                timeout=t + 5.0,
+                timeout=t if short_read else t + 5.0,
             )
         except OSError as e:
+            if command in TRANSPORT_WRITES:
+                raise FLBridgeError("Transport delivery uncertain. Do not replay.") from e
+            if short_read:
+                raise FLTimeout("Transport readback unavailable") from e
             successor = _take_over(self)
             if successor is not None:
                 return successor.call(command, params, timeout=timeout)

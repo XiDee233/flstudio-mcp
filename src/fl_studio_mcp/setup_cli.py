@@ -85,9 +85,18 @@ def fl_is_running() -> bool | None:
         if sys.platform == "darwin":
             return subprocess.run(["pgrep", "-x", "OsxFL"], capture_output=True).returncode == 0
         if sys.platform == "win32":
-            out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq FL64.exe"],
-                                 capture_output=True, text=True).stdout
-            return "FL64.exe" in out
+            # tasklist writes in the Windows code page even when the MCP host
+            # forces PYTHONUTF8. Only the ASCII image name is needed.
+            result = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq FL64.exe", "/FO", "CSV", "/NH"],
+                capture_output=True, timeout=5,
+            )
+            if result.returncode or not result.stdout:
+                return None
+            return any(row.lower().startswith(b'"fl64.exe",')
+                       for row in result.stdout.splitlines())
+    except subprocess.TimeoutExpired:
+        return None
     except OSError:
         return None
     return None

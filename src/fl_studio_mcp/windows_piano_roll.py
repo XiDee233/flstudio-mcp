@@ -6,7 +6,7 @@ at a different script, even after it worked earlier in the same session.
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
@@ -14,13 +14,37 @@ import time
 
 import win32api
 import win32con as key
+import win32event
 import win32gui as gui
 import win32process
 
-from . import pyscript_gen
+from . import paths, pyscript_gen
 
 
 _write_lock = Lock()
+_EDITOR_MUTEX = r"Local\FLStudioMCP.PianoRoll"
+
+
+@contextmanager
+def piano_edit_slot():
+    """Guard selection through receipt across clients, even with a shared MIDI owner.
+
+    A Windows mutex permits nested selection by the requesting thread. Never
+    replay a queued edit after the first client changes the current target.
+    """
+    with closing(win32event.CreateMutex(None, False, _EDITOR_MUTEX)) as handle:
+        state = win32event.WaitForSingleObject(handle, 0)
+        if state == win32event.WAIT_TIMEOUT:
+            yield False
+            return
+        if state not in (win32event.WAIT_OBJECT_0, win32event.WAIT_ABANDONED):
+            raise RuntimeError("Cannot verify exclusive piano roll access")
+        try:
+            # Ownership is granted even on abandonment. Release it, but refuse
+            # this request since the previous edit may have been interrupted.
+            yield state == win32event.WAIT_OBJECT_0
+        finally:
+            win32event.ReleaseMutex(handle)
 
 # A request has its own receipt. Only run a staged edit once, even if the
 # menu is invoked again later, after the client has already returned.
@@ -56,7 +80,23 @@ def _pid(hwnd):
     return win32process.GetWindowThreadProcessId(hwnd)[1]
 
 
-def _target():
+def _check_crash_logs(folder: Path, started: float):
+    # Closing FL's error dialog can re-enable the editor and leave the
+    # heartbeat alive. A new process must not inherit the previous crash.
+    for report in folder.glob("Crash *.log"):
+        try:
+            info = report.stat()
+        except FileNotFoundError:
+            continue
+        if info.st_mtime >= started and getattr(info, "st_birthtime", info.st_ctime) >= started:
+            raise RuntimeError(
+                f"FL reported a crash since launch ({report.name}). No piano roll script "
+                "dispatched. Save recovery work separately and restart FL Studio."
+            )
+
+
+def check_editor():
+    """Check before a MIDI command can change the channel or open the roll."""
     mains = [hwnd for hwnd in _windows()
              if gui.GetClassName(hwnd) == "TFruityLoopsMainForm"]
     if len(mains) != 1 or not gui.IsWindowEnabled(mains[0]):
@@ -66,6 +106,13 @@ def _target():
     with closing(win32api.OpenProcess(
             key.PROCESS_QUERY_INFORMATION | key.PROCESS_VM_READ, False, pid)) as handle:
         install = Path(win32process.GetModuleFileNameEx(handle, 0)).parent
+        started = win32process.GetProcessTimes(handle)["CreationTime"].timestamp()
+    _check_crash_logs(paths.fl_settings_dir().parent / "Support" / "Logs" / "Crash", started)
+    return main, pid, install
+
+
+def _target():
+    main, pid, install = check_editor()
     captions = []
     for hwnd in _windows(main) + _windows():
         if gui.GetClassName(hwnd) != "TEventEditForm" or _pid(hwnd) != pid:
@@ -79,30 +126,6 @@ def _target():
     return pid, install, captions[0]
 
 
-def _menu_position(script: Path, install: Path) -> int:
-    """FL lists loose scripts alphabetically after any category submenus."""
-    factory = install / "System" / "Config" / "Piano roll scripts"
-    if not factory.is_dir() or not script.is_file():
-        raise RuntimeError("Cannot locate FL's piano-roll script folders")
-    downloads = script.parent.parent.parent / "Downloads" / "Piano roll scripts"
-    names = []
-    for folder in (factory, script.parent, downloads):
-        if not folder.exists():
-            continue
-        for item in folder.iterdir():
-            if item.is_dir():
-                # FL 26 promotes a folder's sole direct entry into the main list.
-                children = list(item.rglob("*.pyscript"))
-                if len(children) == 1 and children[0].parent == item:
-                    names.append(children[0].stem.casefold())
-            elif item.suffix.casefold() == ".pyscript":
-                names.append(item.stem.casefold())
-    target = script.stem.casefold()
-    if len(set(names)) != len(names) or target not in names:
-        raise RuntimeError("Ambiguous FL script list, check for duplicate script names")
-    return 1 + sum(name > target for name in names)
-
-
 def _popups(pid):
     return [hwnd for hwnd in _windows()
             if gui.GetClassName(hwnd) == "TQuickPopupMenuWindow" and _pid(hwnd) == pid]
@@ -111,15 +134,21 @@ def _popups(pid):
 def _menu_key(menu, vk):
     scan = win32api.MapVirtualKey(vk, 0) << 16
     gui.PostMessage(menu, key.WM_KEYDOWN, vk, scan | 1)
+    time.sleep(0.035)
     gui.PostMessage(menu, key.WM_KEYUP, vk, scan | 0xC0000001)
-    time.sleep(0.045)
+    time.sleep(0.05)
 
 
 def run_apply(script: Path):
-    """Open the Tools menu and dispatch only to the newly opened FL popup."""
-    pid, install, caption = _target()
-    steps = _menu_position(script, install)
-    # The previous script can finish before its popup is destroyed.
+    """Open the Piano roll Tools menu and run MCP_Apply via its M mnemonic key.
+
+    Keyboard-only menu selection: popup menus resolve PostMessage mouse clicks
+    against the physical cursor position, which misfires whenever the user's real
+    cursor sits outside or elsewhere on the menu. 'M' uniquely matches MCP_Apply
+    in this menu; apply_and_verify's receipt file then proves it was our script
+    that executed. Works regardless of window size or screen position.
+    """
+    pid, _install, caption = _target()
     deadline = time.monotonic() + 1.5
     while _popups(pid):
         if time.monotonic() >= deadline:
@@ -141,14 +170,18 @@ def run_apply(script: Path):
     if len(menus) != 1:
         raise RuntimeError("The Piano roll Tools menu did not open unambiguously")
     menu = menus[0]
-    for _ in range(steps):
-        if _popups(pid) != [menu]:
-            raise RuntimeError("FL Studio's menu changed during script selection")
-        _menu_key(menu, key.VK_UP)
-    if _popups(pid) != [menu]:
-        raise RuntimeError("Could not confirm the original Tools menu")
-    _menu_key(menu, key.VK_RETURN)
-    return {"triggered": True, "method": "tools_menu", "menu_steps": steps}
+    try:
+        _menu_key(menu, ord("M"))
+        if gui.IsWindow(menu):
+            _menu_key(menu, key.VK_RETURN)
+        time.sleep(0.1)
+        for leftover in _popups(pid):
+            _menu_key(leftover, key.VK_ESCAPE)
+    except Exception:
+        for popup in _popups(pid):
+            _menu_key(popup, key.VK_ESCAPE)
+        raise
+    return {"triggered": True, "method": "tools_menu_mnemonic"}
 
 
 def _wait_for_receipt(receipt: Path):
@@ -189,8 +222,18 @@ def apply_and_verify(notes, mode, quantize, snap_ends):
                 staged.unlink(missing_ok=True)
             trigger = run_apply(script)
             before, after = _wait_for_receipt(receipt)
-            return {"ok": True, "script": str(script), "confirmed": True,
-                    "notes_before": before, "notes_after": after, **details, **trigger}
+            expected = before if quantize is not None else len(notes)
+            if quantize is None and mode == "append":
+                expected += before
+            matched = after == expected
+            result = {"ok": matched, "script": str(script), "confirmed": matched,
+                      "script_completed": True, "notes_expected": expected,
+                      "verification": "note count only", "notes_before": before,
+                      "notes_after": after, **details, **trigger}
+            if not matched:
+                result.update(code="NOTE_COUNT_MISMATCH",
+                              error="Unexpected note count. Inspect the Piano roll before retrying.")
+            return result
         finally:
             for attempt in range(20):
                 try:

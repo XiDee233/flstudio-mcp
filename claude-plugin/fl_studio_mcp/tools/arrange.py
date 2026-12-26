@@ -17,12 +17,15 @@ from pydantic import Field
 
 from .. import protocol, safety
 from ..connection import get_bridge
+from .pianoroll import select_checked
 
 
 def _write_call(command, params):
     preview = safety.preview_write(tool=command, command=command, params=params)
     if preview is not None:
         return preview
+    if command == protocol.CMD_CHANNEL_SELECT:
+        return select_checked(get_bridge(), params["channel"])
     return get_bridge().call(command, params)
 
 

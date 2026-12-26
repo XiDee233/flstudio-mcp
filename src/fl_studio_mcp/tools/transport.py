@@ -14,6 +14,7 @@ from pydantic import Field
 
 from .. import __version__, protocol, safety
 from ..connection import (
+    TRANSPORT_WRITES,
     FLBridgeError,
     FLCommandFailed,
     FLNotRunning,
@@ -167,7 +168,11 @@ def register(mcp: FastMCP) -> None:
         },
     )
     def fl_play() -> dict:
-        """Start playback. Idempotent — calling while already playing is a no-op."""
+        """Start playback. Idempotent — calling while already playing is a no-op.
+
+        Check verified for two matching observations. Unconfirmed writes must
+        not be retried automatically. State fields come from readback only.
+        """
         return _safe_call(protocol.CMD_PLAY)
 
     @mcp.tool(
@@ -180,7 +185,11 @@ def register(mcp: FastMCP) -> None:
         },
     )
     def fl_stop() -> dict:
-        """Stop playback. Idempotent."""
+        """Stop playback. Idempotent.
+
+        Check verified for two matching observations. Unconfirmed writes must
+        not be retried automatically. State fields come from readback only.
+        """
         return _safe_call(protocol.CMD_STOP)
 
     @mcp.tool(
@@ -193,7 +202,11 @@ def register(mcp: FastMCP) -> None:
         },
     )
     def fl_toggle_play() -> dict:
-        """Toggle between play and stop, mirroring the spacebar in FL."""
+        """Toggle between play and stop, mirroring the spacebar in FL.
+
+        Check verified for two matching observations. Unconfirmed writes must
+        not be retried automatically. State fields come from readback only.
+        """
         return _safe_call(protocol.CMD_TOGGLE_PLAY)
 
     @mcp.tool(
@@ -206,7 +219,11 @@ def register(mcp: FastMCP) -> None:
         },
     )
     def fl_record() -> dict:
-        """Toggle FL Studio's record-arm state."""
+        """Toggle FL Studio's record-arm state.
+
+        Check verified for two matching observations. Unconfirmed writes must
+        not be retried automatically. State fields come from readback only.
+        """
         return _safe_call(protocol.CMD_RECORD)
 
     @mcp.tool(
@@ -245,7 +262,11 @@ def register(mcp: FastMCP) -> None:
     def fl_set_song_position(
         beats: Annotated[float, Field(ge=0.0, description="Position in beats from song start.")],
     ) -> dict:
-        """Move the playhead to the given beat position."""
+        """Move the playhead to the given beat position.
+
+        Check verified for two matching observations. Unconfirmed writes must
+        not be retried automatically. State fields come from readback only.
+        """
         return _safe_call(protocol.CMD_SET_SONG_POS, {"beats": float(beats)})
 
 
@@ -258,6 +279,10 @@ def _safe_call(command: str, params: dict | None = None):
         if preview is not None:
             return preview
     try:
+        if command in TRANSPORT_WRITES:
+            from ..transport_receipt import dispatch_once
+
+            return dispatch_once(get_bridge(), command, params)
         return get_bridge().call(command, params)
     except FLNotRunning as e:
         # FL not running is the single most common failure mode. Surface it

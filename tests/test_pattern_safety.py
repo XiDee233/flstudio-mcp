@@ -37,6 +37,7 @@ def rig(controller, monkeypatch, changelog):
                 protocol.DIR_REQUEST, "12345678", protocol.make_request(command, params)
             )
             controller.OnSysEx(SimpleNamespace(sysex=b"\xf0" + request + b"\xf7"))
+            controller.OnIdle()
             wire = self.responses[-1]
             assert len(wire) < 1000, "Response exceeds the conservative MIDI limit"
             reply = protocol.decode_message(wire[1:-1])[2]

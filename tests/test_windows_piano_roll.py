@@ -18,23 +18,31 @@ def menu(monkeypatch, tmp_path):
     return windows_piano_roll
 
 
-def test_script_position_and_ambiguous_names(menu, tmp_path):
-    factory = tmp_path / "System" / "Config" / "Piano roll scripts"
-    factory.mkdir(parents=True)
-    user = tmp_path / "Profile" / "Settings" / "Piano roll scripts"
-    user.mkdir(parents=True)
-    script = user / pyscript_gen.APPLY_SCRIPT_NAME
+def test_run_apply_uses_mnemonic_keyboard_not_arrow_count(menu, monkeypatch, tmp_path):
+    script = tmp_path / pyscript_gen.APPLY_SCRIPT_NAME
     script.touch()
-    for name in ("Arpeggiator", "Humanize", "Note repeater", "Select"):
-        (factory / f"{name}.pyscript").touch()
-    assert menu._menu_position(script, tmp_path) == 3
-    group = user / "Extra"
-    group.mkdir()
-    (group / "Transpose.pyscript").touch()
-    assert menu._menu_position(script, tmp_path) == 4
-    (factory / script.name).touch()
-    with pytest.raises(RuntimeError, match="duplicate"):
-        menu._menu_position(script, tmp_path)
+    monkeypatch.setattr(menu, "_target", lambda: (123, tmp_path, 999))
+    state = {"opened": False}
+    monkeypatch.setattr(menu, "_popups", lambda pid: [777] if state["opened"] else [])
+    monkeypatch.setattr(menu.gui, "GetClientRect", lambda h: (0, 0, 23, 23))
+    monkeypatch.setattr(menu.gui, "IsWindow", lambda h: True)
+    posted = []
+
+    def fake_post(hwnd, msg, wp, lp):
+        posted.append((hwnd, msg, wp, lp))
+        if hwnd == 999 and msg == menu.key.WM_LBUTTONDOWN:
+            state["opened"] = True
+        if hwnd == 777 and msg == menu.key.WM_KEYDOWN and wp in (menu.key.VK_RETURN, menu.key.VK_ESCAPE):
+            state["opened"] = False
+
+    monkeypatch.setattr(menu.gui, "PostMessage", fake_post)
+    monkeypatch.setattr(menu.time, "sleep", lambda s: None)
+
+    out = menu.run_apply(script)
+    keydowns = [a[2] for a in posted if a[0] == 777 and a[1] == menu.key.WM_KEYDOWN]
+    assert out["triggered"] is True and out["method"] == "tools_menu_mnemonic"
+    assert keydowns == [ord("M"), menu.key.VK_RETURN]
+    assert menu.key.VK_UP not in keydowns and menu.key.VK_DOWN not in keydowns
 
 
 def test_script_runs_once_and_acknowledges_the_edit(menu, monkeypatch, tmp_path):

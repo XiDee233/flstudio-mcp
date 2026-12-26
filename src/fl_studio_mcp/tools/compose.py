@@ -14,8 +14,9 @@ from typing import Annotated, List, Optional
 from fastmcp import FastMCP
 from pydantic import BaseModel, Field
 
-from .. import protocol, safety
+from .. import safety
 from ..connection import get_bridge
+from .pianoroll import apply_checked
 
 
 class RagaNote(BaseModel):
@@ -31,14 +32,17 @@ def _write(notes, channel, mode):
     })
     if preview is not None:
         return preview
-    bridge = get_bridge()
-    sel = None
-    if channel is not None:
-        sel = bridge.call(protocol.CMD_CHANNEL_SELECT, {"channel": channel})
-    res = bridge.apply_notes([n.model_dump() for n in notes], mode)
-    if isinstance(res, dict) and sel is not None:
-        res["channel_selected"] = sel
-    return res
+    return apply_checked(get_bridge(), [n.model_dump() for n in notes], mode, channel)
+
+
+def _receipt(result, count, raga, root, channel):
+    reply = {"ok": bool(result.get("ok")), "requested": count, "raga": raga, "root": root,
+             "channel": channel, "bridge": result, "confirmed": False}
+    if not reply["ok"]:
+        reply["error"] = result.get("error", "Note edit failed")
+    elif result.get("confirmed"):
+        reply.update(confirmed=True, wrote=count)
+    return reply
 
 
 def register(mcp: FastMCP) -> None:
@@ -63,8 +67,7 @@ def register(mcp: FastMCP) -> None:
         if result.get("dry_run"):
             result["planned"].update(raga=raga, root=root)
             return result
-        return {"ok": True, "wrote": len(notes), "raga": raga, "root": root,
-                "channel": channel, "bridge": result}
+        return _receipt(result, len(notes), raga, root, channel)
 
     @mcp.tool(annotations={"title": "Write raga/scale CHORDS", **_WR})
     def fl_write_raga_chords(
@@ -82,5 +85,4 @@ def register(mcp: FastMCP) -> None:
         if result.get("dry_run"):
             result["planned"].update(raga=raga, root=root)
             return result
-        return {"ok": True, "wrote": len(notes), "raga": raga, "root": root,
-                "channel": channel, "bridge": result}
+        return _receipt(result, len(notes), raga, root, channel)

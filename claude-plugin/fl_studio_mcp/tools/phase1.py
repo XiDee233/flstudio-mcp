@@ -27,8 +27,13 @@ def register(mcp: FastMCP) -> None:
     # ---- reads ----------------------------------------------------------
     @mcp.tool(annotations={"title": "Get project state", **_RO})
     def fl_get_project_state() -> dict:
-        """Tempo, transport state, pattern/channel/mixer counts."""
-        return get_bridge().call(protocol.CMD_GET_PROJECT_STATE)
+        """Tempo and transport. channel_count respects the active Channel Rack group."""
+        state = get_bridge().call(protocol.CMD_GET_PROJECT_STATE)
+        return {**state, "channel_count_scope": "current_group",
+                "channel_count_global": state.get("channel_count_global"),
+                "channel_count_note": ("Group indices can differ from saved channel IDs. "
+                                       "For the saved total use fl_inspect_project_file "
+                                       "and header.declared_channels.")}
 
     @mcp.tool(annotations={"title": "Get mixer state", **_RO})
     def fl_get_mixer_state() -> dict:
@@ -38,8 +43,9 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(annotations={"title": "Get channel state", **_RO})
     def fl_get_channel_state() -> dict:
-        """All channel-rack channels (index, name, volume, pan, mute, solo)."""
-        return fetch_all_pages(get_bridge(), protocol.CMD_CHANNEL_LIST, "channels")
+        """Channels in the current Channel Rack group. Indices are group-relative."""
+        page = fetch_all_pages(get_bridge(), protocol.CMD_CHANNEL_LIST, "channels")
+        return {**page, "channel_scope": "current_group"}
 
     # ---- mixer writes ---------------------------------------------------
     @mcp.tool(annotations={"title": "Set mixer track volume", **_WR})

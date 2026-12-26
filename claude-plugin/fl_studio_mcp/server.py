@@ -36,6 +36,7 @@ from .tools import bulk as bulk_tools
 from .tools import chains as chains_tools
 from .tools import color as color_tools
 from .tools import compose as compose_tools
+from .tools import dialog as dialog_tools
 from .tools import drums as drums_tools
 from .tools import export as export_tools
 from .tools import mix_doctor as mix_doctor_tools
@@ -47,8 +48,10 @@ from .tools import plugin as plugin_tools
 from .tools import preset as preset_tools
 from .tools import presets as presets_tools
 from .tools import probe as probe_tools
+from .tools import project_file as project_file_tools
 from .tools import resources as resource_defs
 from .tools import routing as routing_tools
+from .tools import stems as stems_tools
 from .tools import steps as steps_tools
 from .tools import transport as transport_tools
 from .tools import undo as undo_tools
@@ -67,7 +70,10 @@ SERVER_INSTRUCTIONS = """\
 FL Studio MCP server -- control FL Studio from an AI assistant.
 
 CONNECTION
-  Call fl_ping first. It returns a `status` code and a `next` step. If the
+  Offline tools fl_audio_doctor, fl_analyze_audio, fl_extract_melody, fl_extract_chords,
+  fl_extract_drums (without to_channels), fl_prepare_stems, fl_read_midi, fl_edit_midi,
+  fl_export_midi and fl_inspect_project_file work without FL. Use fl_audio_doctor to check audio.
+  For live FL commands call fl_ping first. It returns a `status` code and a `next` step. If the
   status is not READY, tell the user that one step; do not retry other tools.
   One-time setup for the user is `fl-studio-mcp setup` in a terminal, then
   opening FL Studio. `fl-studio-mcp doctor` re-checks at any time.
@@ -75,11 +81,11 @@ CONNECTION
 LIMITS YOU SHOULD KNOW ABOUT (these are FL API limitations, not server bugs)
   - Cannot load new VST/AU plugin instances. You can only control plugins
     that already exist in the project.
-  - Cannot load audio files or render audio.
+  - Cannot import audio clips into the live Playlist or render a live FL project.
   - Patterns: fl_arrange_new_pattern names and selects the next EMPTY
     pattern, fl_arrange_clone_pattern copies one. Patterns cannot be deleted.
   - FL refuses every write while a dialog is open (the welcome screen
-    counts). The error says FL_BUSY; ask the user to close it.
+    counts). For FL_BUSY, fl_get_dialog_state can inspect Windows FL dialogs directly.
 
 When the user asks for something outside these limits, explain the limit
 clearly rather than retrying.
@@ -93,6 +99,7 @@ def build_server() -> FastMCP:
         instructions=SERVER_INSTRUCTIONS,
     )
     transport_tools.register(mcp)
+    dialog_tools.register(mcp)
     phase1_tools.register(mcp)      # project/mixer/channel read+write + safety
     pianoroll_tools.register(mcp)   # Phase 2: write notes into the piano roll
     plugin_tools.register(mcp)      # Phase 1B: plugin param read/write (name or index)
@@ -105,7 +112,9 @@ def build_server() -> FastMCP:
     audio_tools.register(mcp)       # Integration 2/3: audio analysis (tempo/key)
     compose_tools.register(mcp)     # Raga/scale composer: write Claude notes via the bridge
     chains_tools.register(mcp)      # Genre chain setup: map recipes to existing plugins
-    export_tools.register(mcp)      # MIDI export: arrangement spec -> type-1 .mid on disk
+    export_tools.register(mcp)      # offline Standard MIDI files
+    project_file_tools.register(mcp)
+    stems_tools.register(mcp)       # offline packaging and sample-aligned WAV export
     presets_tools.register(mcp)     # Preset suggester: read preset names from disk
     mix_doctor_tools.register(mcp)  # Mix Doctor: diagnose whole mix + gated apply-fixes
     steps_tools.register(mcp)       # Step sequencer: read/write drum steps (safety layer)
